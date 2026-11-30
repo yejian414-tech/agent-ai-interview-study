@@ -67,9 +67,17 @@ function sanitizeProgress(input){
 function load(){try{return sanitizeProgress(JSON.parse(localStorage.getItem(STORAGE)||'null'))}catch{return sanitizeProgress(null)}}
 let progress=load();
 const systemTheme=matchMedia('(prefers-color-scheme: dark)');
+const themeColor=document.querySelector('meta[name="theme-color"]');
+let appliedTheme;
 function applyTheme(){
  const dark=progress.theme==='dark'||progress.theme==='system'&&systemTheme.matches;
- document.documentElement.dataset.theme=dark?'dark':'light';
+ const theme=dark?'dark':'light';
+ if(theme!==appliedTheme){
+  const root=document.documentElement;
+  root.dataset.theme=theme;
+  themeColor.content=getComputedStyle(root).getPropertyValue('--chrome').trim();
+  appliedTheme=theme;
+ }
  $('theme-mode').value=progress.theme;
  const toggle=$('theme-toggle'),label=dark?'切换到浅色模式':'切换到深色模式';
  toggle.setAttribute('aria-pressed',String(dark));toggle.setAttribute('aria-label',label);toggle.title=label;
