@@ -24,12 +24,21 @@
 <div class="app-shell">
   <aside class="sidebar" id="desktop-sidebar" aria-label="学习目录"><div id="desktop-nav"></div><div class="sidebar-foot"><span class="offline-dot" aria-hidden="true"></span><span id="storage-label">本地学习 · 记录保存在本浏览器</span><button type="button" class="text-button" id="backup-hint">备份学习记录</button></div><div id="sidebar-resize" class="pane-resize" role="separator" tabindex="0" aria-label="调整侧边栏宽度" aria-orientation="vertical" aria-valuemin="190" aria-valuemax="360" aria-valuenow="280" title="拖动调整目录宽度，也可用左右方向键调整"></div></aside>
   <main class="workspace">
+    <nav class="browse-mode" aria-label="浏览方式">
+      <button type="button" id="mode-interviews" aria-pressed="false">按面经</button>
+      <button type="button" id="mode-categories" aria-pressed="true">按分类</button>
+    </nav>
     <div class="workspace-top"><div class="breadcrumb"><button id="history-back" class="back-button" type="button" disabled>返回</button><span id="breadcrumb-text"></span></div><button id="resume" class="text-button" type="button" hidden></button></div>
     <section class="context-header" aria-label="当前学习范围"><div><h1 id="heading">首轮必练</h1><p id="context"></p></div><div id="context-controls"></div></section>
     <div class="mobile-switch mobile-only" aria-label="切换题目列表与正文"><button type="button" id="show-list" aria-pressed="true">题目列表</button><button type="button" id="show-reader" aria-pressed="false">正在阅读</button></div>
     <div class="reading-workspace" id="reading-workspace" data-mobile="list">
       <section class="question-pane" aria-label="题目列表"><div class="list-toolbar"><span id="result-count" role="status" aria-live="polite"></span><label class="sr-only" for="status-filter">筛选重点标记</label><select id="status-filter"><option value="all">全部题目</option><option value="important">只看重点</option><option value="new">未标重点</option></select></div><div id="question-list" class="question-list"></div><div class="pagination" id="pagination"></div><div id="question-resize" class="pane-resize" role="separator" tabindex="0" aria-label="调整题目列表宽度" aria-orientation="vertical" aria-valuemin="240" aria-valuemax="440" aria-valuenow="320" title="拖动调整题目列表宽度，也可用左右方向键调整"></div></section>
       <article class="reading-pane" id="reading-pane" aria-labelledby="reading-title"><div id="reader-content"></div></article>
+    </div>
+    <div class="mobile-switch mobile-only" id="interview-mobile-switch" aria-label="切换面经目录与面试题" hidden><button type="button" id="show-interviews" aria-pressed="true">面经目录</button><button type="button" id="show-interview" aria-pressed="false">面试题</button></div>
+    <div class="interview-workspace" id="interview-workspace" data-mobile="list" hidden>
+      <nav class="interview-index" aria-label="面经目录"><div class="interview-toolbar"><span id="interview-count" role="status"></span></div><div id="interview-list"></div></nav>
+      <article class="interview-reading" id="interview-reading" aria-label="面经正文"></article>
     </div>
     <p class="source-note">题目改写自公开面经。参考答案为本题库整理，项目经历和数据请按自己的实际情况作答。</p>
   </main>

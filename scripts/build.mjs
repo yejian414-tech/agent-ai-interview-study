@@ -2,9 +2,10 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { strict as assert } from 'node:assert';
 
 const read = async (path) => (await readFile(new URL(`../${path}`, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
-const [seed, answers, extra, sourcesText, examplesText, template, styles, script] = await Promise.all([
+const [seed, answers, extra, sourcesText, examplesText, interviewsText, template, styles, script] = await Promise.all([
   read('data/nowcoder-questions.md'), read('data/answers.txt'), read('data/extra.txt'),
-  read('data/sources.json'), read('data/code-examples.md'), read('src/reader-template.html'), read('src/reader.css'), read('src/reader.js'),
+  read('data/sources.json'), read('data/code-examples.md'), read('data/interviews.md'),
+  read('src/reader-template.html'), read('src/reader.css'), read('src/reader.js'),
 ]);
 const sourceUrls = new Map([...seed.matchAll(/^\[([as]\d+)\]: (https:\/\/\S+?)\s*$/gm)].map((match) => match.slice(1)));
 const additionalSources = JSON.parse(sourcesText);
@@ -87,11 +88,48 @@ for (const item of questions) {
     .filter(Number.isInteger).slice(0, 3).map(qid);
 }
 assert.equal(groups.reduce((count, group) => count + group.count, 0), questions.length);
+const questionIds = new Set(questions.map((item) => item.id));
+const interviews = [];
+const interviewSources = new Set();
+for (const line of interviewsText.split('\n').map((row) => row.trim()).filter(Boolean)) {
+  if (line.startsWith('# ')) continue;
+  if (line.startsWith('## ')) {
+    const [key, company, title, note] = line.slice(3).split('｜');
+    const keys = key.split(',');
+    const sources = keys.map((id) => {
+      const url = sourceUrls.get(id) || additionalSources[id]?.url;
+      assert.ok(url && /(?:^|\.)nowcoder\.com$/.test(new URL(url).hostname), `Invalid interview source ${id}`);
+      assert.ok(!interviewSources.has(id), `Interview source reused: ${id}`);
+      interviewSources.add(id);
+      return { id, url };
+    });
+    assert.ok(company && title, `Incomplete interview ${key}`);
+    interviews.push({ id: keys[0], company, title, note, sources, rounds: [] });
+  } else {
+    const interview = interviews.at(-1);
+    assert.ok(interview, `Interview heading is missing for ${line}`);
+    if (line.startsWith('### ')) {
+      const [title, key] = line.slice(4).split('｜');
+      const source = key ? interview.sources.find((item) => item.id === key) : interview.sources[0];
+      assert.ok(title && source, `Invalid round in ${interview.id}`);
+      interview.rounds.push({ title, source: source.url, questions: [] });
+    } else {
+      const round = interview.rounds.at(-1);
+      const [raw, text, ...unexpected] = line.split('｜');
+      const id = raw === '-' ? null : qid(Number(raw));
+      assert.ok(round && text && !unexpected.length && (!id || questionIds.has(id)), `Invalid question in ${interview.id}: ${line}`);
+      assert.ok(!round.questions.some((item) => item.text === text), `Repeated question in ${interview.id}: ${text}`);
+      round.questions.push({ id, text });
+    }
+  }
+}
+assert.ok(interviews.length && interviews.every((item) => item.rounds.length && item.rounds.every((round) => round.questions.length)));
 const uniqueNowcoderSources = new Set(questions.flatMap((item) => item.sources.map(({ url }) => url))
   .filter((url) => /(?:^|\.)nowcoder\.com$/.test(new URL(url).hostname)));
-const data = JSON.stringify({ groups, questions, start: start.map(qid), documentKey: 'agent-ai-interview-v1' }).replaceAll('<', '\\u003c');
+const data = JSON.stringify({ groups, questions, interviews, start: start.map(qid), documentKey: 'agent-ai-interview-v1' }).replaceAll('<', '\\u003c');
 const output = template.replace('__STUDY_DATA__', () => data)
   .replace('__STUDY_STYLES__', () => styles).replace('__STUDY_SCRIPT__', () => script);
 assert.ok(!output.includes('__STUDY_') && !output.includes('file:///'));
 await writeFile(new URL('../docs/index.html', import.meta.url), output, 'utf8');
 console.log(`${questions.length} 道题，${groups.length} 类，${uniqueNowcoderSources.size} 个牛客来源`);
+console.log(`${interviews.length} 篇面经，${interviews.reduce((sum, item) => sum + item.rounds.length, 0)} 个面试轮次`);

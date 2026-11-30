@@ -3,14 +3,29 @@
 const data=JSON.parse(document.getElementById('study-data').textContent);
 const $=id=>document.getElementById(id), byId=new Map(data.questions.map(q=>[q.id,q]));
 const groups=new Map(data.groups.map(g=>[g.id,g])), topics=new Map(data.groups.flatMap(g=>g.topics.map(t=>[t.id,{...t,group_id:g.id}])));
+const interviews=new Map(data.interviews.map(interview=>[interview.id,interview]));
+const interviewMatches=new Map();
+for(const interview of data.interviews){
+ const ids=new Set(interview.rounds.flatMap(round=>round.questions.map(question=>question.id).filter(Boolean)));
+ for(const id of ids){
+  if(!interviewMatches.has(id))interviewMatches.set(id,[]);
+  interviewMatches.get(id).push(interview);
+ }
+}
 const STORAGE='codex-study:'+data.documentKey, PAGE_SIZE=20;
 const defaultRoute={view:'start',group:'',topic:'',query:'',filter:'all',qid:'',page:1};
+const defaultInterviewRoute={view:'interviews',interview:'',query:''};
 let noticeTimer,saveTimer,searchTimer,storageFailed=false,storageNotice=false,mobileView='list',revealedFor='';
 function el(tag,text,cls){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node}
 function button(text,handler,cls){const b=el('button',text,cls);b.type='button';b.onclick=handler;return b}
 function link(text,href){const a=el('a',text);a.href=href;return a}
 function notify(text){clearTimeout(noticeTimer);$('notice').textContent=text;$('notice').hidden=false;noticeTimer=setTimeout(()=>$('notice').hidden=true,3500)}
 function validRoute(input={}){
+ if(input.view==='interviews')return {
+  ...defaultInterviewRoute,
+  interview:interviews.has(input.interview)?input.interview:'',
+  query:typeof input.query==='string'?input.query.slice(0,200):'',
+ };
  const r={...defaultRoute};
  if(['start','random','library','important','bookmarks'].includes(input.view))r.view=input.view;
  if(input.view==='route')r.view='random';
@@ -36,6 +51,9 @@ function sanitizeProgress(input){
  }
  if(byId.has(input.lastRead))p.lastRead=input.lastRead;
  p.lastRoute=validRoute(input.lastRoute||{});
+ p.categoryRoute=validRoute(input.categoryRoute||{});
+ if(p.categoryRoute.view==='interviews')p.categoryRoute={...defaultRoute};
+ p.interviewRoute=validRoute({...input.interviewRoute,view:'interviews'});
  if([16,18,20].includes(input.font))p.font=input.font;
  if(['quiz','read'].includes(input.mode))p.mode=input.mode;
  if(['system','light','dark'].includes(input.theme))p.theme=input.theme;
@@ -69,7 +87,7 @@ function queueSave(){clearTimeout(saveTimer);saveTimer=setTimeout(save,200)}
 function fromHash(){const p=new URLSearchParams(location.hash.slice(1));if(!p.has('view'))return null;return validRoute(Object.fromEntries(p))}
 const initialRoute=fromHash();
 let route=initialRoute||validRoute(progress.lastRoute);
-if(initialRoute?.qid)mobileView='reader';
+if(initialRoute?.qid||initialRoute?.interview)mobileView='reader';
 if(progress.sidebarCollapsed)mobileView='reader';
 function shuffleQuestions(){
  const ids=[...byId.keys()];
@@ -108,7 +126,9 @@ function getQuestions(){
 function navigate(patch,{mobile='list',remember=false,replace=false}={}){
  clearTimeout(searchTimer);
  const previous=route.qid;
- route=validRoute({...route,...patch});
+ const next=validRoute({...route,...patch});
+ if((route.view==='interviews')!==(next.view==='interviews')){searchOrigin=null;searchSession=false}
+ route=next;
  if(previous!==route.qid)revealedFor='';
  mobileView=mobile;
  if(!replace){depth++;history.pushState({studyReader:data.documentKey,depth,searchOrigin},'',url())}
@@ -132,6 +152,17 @@ function nextRandomQuestion(){
 function focusReading(){$('reading-title')?.focus({preventScroll:true});if(!matchMedia('(max-width:900px)').matches)$('reading-pane').scrollIntoView({block:'start'})}
 function selected(id){const index=getQuestions().findIndex(q=>q.id===id);navigate({qid:id,page:Math.floor(Math.max(index,0)/PAGE_SIZE)+1},{mobile:'reader',remember:true});focusReading()}
 function goToQuestion(id){const q=byId.get(id);if(!q)return;navigate({view:'library',group:q.group_id,topic:q.topic_id,query:'',filter:'all',qid:id,page:1},{mobile:'reader',remember:true});focusReading()}
+function openInterview(id){
+ navigate({view:'interviews',interview:id,query:route.view==='interviews'?route.query:''},{mobile:'reader'});
+ $('interview-title')?.focus({preventScroll:true});
+ if(matchMedia('(max-width:900px)').matches)$('interview-workspace').scrollIntoView({block:'start'});
+ else window.scrollTo({top:0});
+}
+function changeBrowseMode(view){
+ if((route.view==='interviews')===(view==='interviews'))return;
+ const next=view==='interviews'?progress.interviewRoute||defaultInterviewRoute:progress.categoryRoute||defaultRoute;
+ navigate(next);
+}
 function markText(node,text){
  const tokens=queryTokens().filter(t=>!/^[q]?\d+$/.test(t));
  if(!tokens.length){node.textContent=text;return}
@@ -206,6 +237,68 @@ function renderList(list){
  const next=button('›',()=>navigate({page:route.page+1,qid:''}));next.setAttribute('aria-label','下一页题目');next.disabled=start+PAGE_SIZE>=list.length;
  $('pagination').replaceChildren(prev,el('span',list.length?(start+1)+'–'+Math.min(start+PAGE_SIZE,list.length)+' / '+list.length:'0 / 0'),next);
 }
+function renderInterviews(){
+ const tokens=queryTokens();
+ const matches=data.interviews.filter(interview=>{
+  if(!tokens.length)return true;
+  const content=[interview.company,interview.title,...interview.rounds.flatMap(round=>[round.title,...round.questions.map(question=>question.text)])].join(' ').toLowerCase();
+  return tokens.every(token=>content.includes(token));
+ });
+ const current=matches.find(interview=>interview.id===route.interview)||matches[0];
+ route.interview=current?.id||'';
+ if(!current)mobileView='list';
+ $('heading').textContent='按面经看题';
+ $('context').textContent='同一位候选人的题按原帖轮次和顺序整理，相关追问合并展示。';
+ $('context-controls').replaceChildren();
+ $('breadcrumb-text').textContent='面经目录';
+ $('resume').hidden=true;
+ $('interview-count').textContent=matches.length+' 篇面经';
+ $('search').value=route.query;$('search-clear').hidden=!route.query;
+ const list=$('interview-list'),scrollTop=list.scrollTop;
+ const entries=matches.map(interview=>{
+  const node=button('',()=>openInterview(interview.id),'interview-item');
+  const count=interview.rounds.reduce((sum,round)=>sum+round.questions.length,0);
+  node.append(el('strong',interview.company),el('span',interview.title),el('small',interview.rounds.map(round=>round.title).join('、')+' · '+count+' 题'));
+  if(interview===current)node.setAttribute('aria-current','true');
+  return node;
+ });
+ list.replaceChildren(...(entries.length?entries:[el('p','没有找到匹配的面经。可以尝试公司、岗位或题目关键词。','empty-state')]));
+ list.scrollTop=scrollTop;
+ const article=$('interview-reading');
+ article.replaceChildren();
+ if(!current)return;
+ const heading=el('h2',current.company+' · '+current.title);heading.id='interview-title';heading.tabIndex=-1;
+ article.append(heading);
+ if(current.note)article.append(el('p',current.note,'interview-note'));
+ const posts=el('div',undefined,'interview-posts');
+ for(const [index,source] of current.sources.entries()){
+  const a=link(current.sources.length===1?'查看牛客原帖':'查看'+(current.rounds.find(round=>round.source===source.url)?.title||`原帖 ${index+1}`)+'原帖',source.url);
+  a.target='_blank';a.rel='noopener noreferrer';posts.append(a);
+ }
+ article.append(posts);
+ if(current.rounds.length>1){
+  const navigation=el('nav',undefined,'round-navigation');navigation.setAttribute('aria-label','跳到面试轮次');
+  current.rounds.forEach((round,index)=>navigation.append(button(round.title,()=>{
+   const heading=$('interview-round-'+index);heading.focus({preventScroll:true});heading.scrollIntoView({block:'start'});
+  })));
+  article.append(navigation);
+ }
+ for(const [index,round] of current.rounds.entries()){
+  const section=el('section',undefined,'interview-round'),list=el('ol');
+  const heading=el('h3',round.title);heading.id='interview-round-'+index;heading.tabIndex=-1;
+  section.append(heading,list);
+  for(const item of round.questions){
+   const question=el('li'),title=el('p');markText(title,item.text);question.append(title);
+   if(item.id){
+    const reference=byId.get(item.id),details=el('details',undefined,'interview-answer');
+    details.append(el('summary','参考答案 · '+item.id),el('p',reference.short_answer),...reference.explanation.map(text=>el('p',text)),button('在分类题库中打开 '+item.id,()=>goToQuestion(item.id),'text-button'));
+    question.append(details);
+   }
+   list.append(question);
+  }
+  article.append(section);
+ }
+}
 function renderReader(list){
  const root=$('reader-content'),q=byId.get(route.qid);root.replaceChildren();
  if(!q){const empty=el('div','选择一道题，开始阅读或自测。','empty-reader');empty.append(el('h2','阅读区'));root.append(empty);return}
@@ -245,6 +338,13 @@ function renderReader(list){
   sources.append(el('h3',label),sourceLinks);
  }
  root.append(sources);
+ const relatedInterviews=interviewMatches.get(q.id);
+ if(relatedInterviews?.length){
+  const related=el('details',undefined,'related-interviews'),links=el('div',undefined,'source-links');
+  related.append(el('summary','查看这道题所在的面经（'+relatedInterviews.length+'）'));
+  for(const interview of relatedInterviews)links.append(button(interview.company+' · '+interview.title,()=>openInterview(interview.id),'text-button'));
+  related.append(links);root.append(related);
+ }
  if(q.related_question_ids.length){const related=el('div',undefined,'related-questions'), links=el('div',undefined,'related-links');related.append(el('h3','同主题题目'));for(const id of q.related_question_ids){const b=button(id,()=>goToQuestion(id));b.setAttribute('aria-label',id+' '+byId.get(id).title);b.title=byId.get(id).title;links.append(b)}related.append(links);root.append(related)}
  const notes=el('details',undefined,'notes');notes.id='personal-notes';notes.open=!!progress.notes[q.id];const summary=el('summary',progress.notes[q.id]?'我的笔记 · 已保存':'添加我的笔记');const note=el('textarea',undefined,'note-input');note.id='note-input';note.setAttribute('aria-label','我的学习笔记');note.placeholder='记一个易错点、一处疑问或你自己的例子。';note.maxLength=20000;note.value=progress.notes[q.id]||'';note.oninput=()=>{progress.notes[q.id]=note.value;summary.textContent=note.value?'我的笔记 · 自动保存':'添加我的笔记';queueSave()};notes.append(summary,note,el('small','笔记保存在当前浏览器，可在“设置与资料”中导出。'));root.append(notes);
  const footer=el('div',undefined,'reader-footer'),rating=el('div',undefined,'self-rating');
@@ -264,8 +364,11 @@ function questionPaneMaximum(){
 }
 function applyLayout(){
  const shell=document.querySelector('.app-shell');
- shell.classList.toggle('sidebar-collapsed',progress.sidebarCollapsed);
+ const interviewMode=route.view==='interviews';
+ shell.classList.toggle('sidebar-collapsed',progress.sidebarCollapsed||interviewMode);
  shell.classList.toggle('random-mode',route.view==='random'&&!route.query);
+ document.body.classList.toggle('interview-mode',interviewMode);
+ $('sidebar-toggle').hidden=interviewMode;$('menu-open').hidden=interviewMode;
  document.documentElement.style.setProperty('--sidebar-width',progress.sidebarWidth+'px');
  const questionMaximum=questionPaneMaximum(),questionWidth=Math.min(progress.questionPaneWidth,questionMaximum);
  document.documentElement.style.setProperty('--question-pane-width',questionWidth+'px');
@@ -283,6 +386,20 @@ function setupPaneResize(id,key,min,max,container){
  handle.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home'].includes(event.key))return;event.preventDefault();update(event.key==='Home'?(key==='sidebarWidth'?268:320):container.getBoundingClientRect().width+(event.key==='ArrowLeft'?-10:10));save()});
 }
 function render(){
+ const interviewMode=route.view==='interviews';
+ $('mode-interviews').setAttribute('aria-pressed',String(interviewMode));
+ $('mode-categories').setAttribute('aria-pressed',String(!interviewMode));
+ $('reading-workspace').hidden=interviewMode;$('show-list').parentElement.hidden=interviewMode;
+ $('interview-workspace').hidden=!interviewMode;$('interview-mobile-switch').hidden=!interviewMode;
+ $('search').setAttribute('aria-label',interviewMode?'搜索面经':'搜索全库题目');
+ $('search').placeholder=interviewMode?'搜索公司、岗位或面试题':'搜索知识点、题目或题号，如 MCP、RAG、Q018';
+ if(interviewMode){
+  applyLayout();applyTheme();renderInterviews();updateMobile();syncUrl();
+  $('history-back').disabled=depth<=0;
+  progress.lastRoute={...route};progress.interviewRoute={...route};
+  document.title='按面经 · Agent 与 AI 全栈面试题库';
+  return;
+ }
  const list=getQuestions(),maxPage=Math.max(1,Math.ceil(list.length/PAGE_SIZE));route.page=Math.min(route.page,maxPage);
  const start=(route.page-1)*PAGE_SIZE;
  if(!list.some(q=>q.id===route.qid))route.qid=list[start]?.id||'';
@@ -292,9 +409,16 @@ function render(){
  if(index>=0)route.page=Math.floor(index/PAGE_SIZE)+1;
  document.documentElement.style.setProperty('--answer-size',progress.font+'px');$('font-size').value=progress.font;applyLayout();applyTheme();
  renderNavigation('desktop-nav');renderNavigation('mobile-nav');renderContext(list);renderList(list);renderReader(list);$('reading-workspace').classList.toggle('is-empty',!list.length);updateMobile();syncUrl();progress.lastRoute={...route};
+ progress.categoryRoute={...route};
  document.title=(route.qid?route.qid+' · ':'')+'Agent 与 AI 全栈面试题库';
 }
-function updateMobile(){$('reading-workspace').dataset.mobile=mobileView;$('show-list').setAttribute('aria-pressed',String(mobileView==='list'));$('show-reader').setAttribute('aria-pressed',String(mobileView==='reader'));$('show-reader').disabled=!route.qid}
+function updateMobile(){
+ const listActive=mobileView==='list';
+ for(const [workspace,list,reader,selected] of [['reading-workspace','show-list','show-reader',route.qid],['interview-workspace','show-interviews','show-interview',route.interview]]){
+  $(workspace).dataset.mobile=mobileView;
+  $(list).setAttribute('aria-pressed',String(listActive));$(reader).setAttribute('aria-pressed',String(!listActive));$(reader).disabled=!selected;
+ }
+}
 function clearSearch(){const origin=searchOrigin;searchOrigin=null;searchSession=false;navigate(origin?{...origin,query:''}:{query:'',filter:'all',qid:'',page:1});$('search').focus()}
 let searchSession=false;
 function applySearch(){if(!route.query&&!searchOrigin)searchOrigin={...route};const value=$('search').value;if(!value.trim()){clearSearch();return}navigate({query:value,filter:'all',qid:'',page:1},{replace:searchSession});searchSession=true}
@@ -305,6 +429,9 @@ $('search-clear').onclick=clearSearch;
 $('status-filter').onchange=()=>{if(route.view==='random'&&!route.query)startRandomRound(route.group,$('status-filter').value);else navigate({filter:$('status-filter').value,qid:'',page:1})};
 $('history-back').onclick=()=>{clearTimeout(searchTimer);if(depth>0)history.back()};
 $('show-list').onclick=()=>{mobileView='list';updateMobile();$('reading-workspace').scrollIntoView({block:'start'})};$('show-reader').onclick=()=>{mobileView='reader';updateMobile();$('reading-workspace').scrollIntoView({block:'start'})};
+$('show-interviews').onclick=()=>{mobileView='list';updateMobile();$('interview-workspace').scrollIntoView({block:'start'})};
+$('show-interview').onclick=()=>{mobileView='reader';updateMobile();$('interview-workspace').scrollIntoView({block:'start'})};
+$('mode-interviews').onclick=()=>changeBrowseMode('interviews');$('mode-categories').onclick=()=>changeBrowseMode('start');
 $('menu-open').onclick=()=>$('mobile-menu').showModal();$('menu-close').onclick=()=>$('mobile-menu').close();
 $('mobile-menu').addEventListener('click',event=>{if(event.target===$('mobile-menu')){const rect=event.target.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)event.target.close()}});
 $('font-size').onchange=()=>{progress.font=Number($('font-size').value);save();document.documentElement.style.setProperty('--answer-size',progress.font+'px')};
@@ -337,7 +464,7 @@ $('import-file').onchange=async()=>{
  }catch(error){notify(error instanceof SyntaxError?'无法读取 JSON，请选择导出的学习记录文件。':error.message)}
  finally{$('import-file').value=''}
 };
-document.querySelector('.skip-link').onclick=event=>{event.preventDefault();$('reading-title')?.focus()};
+document.querySelector('.skip-link').onclick=event=>{event.preventDefault();$(route.view==='interviews'?'interview-title':'reading-title')?.focus()};
 document.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){event.preventDefault();$('search').focus();$('search').select()}});
 document.addEventListener('click',event=>{if(!$('settings').contains(event.target))$('settings').open=false});
 window.addEventListener('popstate',()=>{clearTimeout(searchTimer);depth=history.state?.studyReader===data.documentKey?history.state.depth||0:0;searchOrigin=history.state?.searchOrigin?validRoute(history.state.searchOrigin):null;route=fromHash()||{...defaultRoute};revealedFor='';mobileView='reader';render();save()});
